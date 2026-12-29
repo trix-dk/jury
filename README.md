@@ -16,9 +16,12 @@ anonymized cross-critique so jurors catch each other's defects, and ratifies one
 exact canonical output within a hard 5-round cap (3 rounds in Lean mode), or
 escalates cleanly on a **hung jury**.
 
-> **Privacy note:** Cross-provider dispatch sends the shared brief and frozen
-> context excerpts to every external AI vendor on the panel. Never include
-> secrets/credentials, and redact sensitive data before running `jury`.
+> **Privacy note:** Cross-provider dispatch sends the shared brief, frozen
+> context excerpts, and **any local files a juror opens via read-only tools** to
+> the corresponding external AI vendor(s). Prompt rules forbid opening secret or
+> credential files, but instruction-only rules are not a hard sandbox—never run
+> `jury` in repositories containing secrets you cannot risk exposing, and redact
+> sensitive data before starting.
 
 ---
 
@@ -60,11 +63,11 @@ escalates cleanly on a **hung jury**.
 |---|---|---|
 | **Round 1** | **All `N`** propose blind in parallel *(3 calls)* | **`N - 1`** propose blind in parallel; 1 held back, default `claude` *(2 calls)* |
 | **Round 2** | **All `N`** run anonymized cross-critique *(3 calls)* | Coordinator merges drafts → **held-back juror** runs 1 tool-free adversarial review *(1 call)* |
-| **Round 3** | Coordinator synthesizes canonical text + dissent summary → **all `N`** vote `AGREE / AMEND / BLOCK` *(3 calls)* | On R2 `AGREE`: done *(3 calls)*. On R2 `AMEND`: fold verbatim & check with proposers *(5 calls)*. On R2 `BLOCK`: escalate *(3 calls)* |
-| **Rounds 4–5** | *Conditional:* if Round 3/4 returns actionable `AMEND` (or reconcilable `BLOCK`), fold minimal edits & re-ratify *(+`N` calls/round; hard cap Round 5, early stop on deadlock)* | *Not used* (Lean stays capped at 3 rounds to preserve its fast-path budget) |
-| **Call budget** | **`3N`–`5N` calls** *(9–15 for `N = 3`, excluding bounded retries/fallbacks)* | **`N` or `2N - 1` calls** *(3 or 5 for `N = 3`, excluding bounded retries/fallbacks)* |
+| **Round 3** | Coordinator synthesizes canonical text + dissent summary → **all `N`** vote `AGREE / AMEND / BLOCK` *(3 calls)* | On R2 `AGREE`: done *(3 calls)*. On foldable R2 `AMEND`: fold verbatim & check with proposers *(5 calls)*. On R2 `BLOCK` or unusable `AMEND`: escalate *(3 calls)* |
+| **Rounds 4–5** | *Conditional:* if Round 3/4 returns jointly actionable `AMEND` (or reconcilable `BLOCK`), fold minimal edits & re-ratify *(+`N` calls/round; hard cap Round 5, early stop on deadlock)* | *Not used* (Lean stays capped at 3 rounds to preserve its fast-path budget) |
+| **Call budget** | **`3N`–`5N` calls** *(9–15 for `N = 3`, excluding bounded retries/fallbacks)* | **`N` calls if Round 2 terminates, else `2N - 1`** *(3 or 5 for `N = 3`, excluding bounded retries/fallbacks)* |
 | **Success label** | `RATIFIED (N/N AGREE)` | `REVIEWED (1/N sign-off)` or `REVISED ((N-1)/N votes; final-juror edits not re-verified)` |
-| **`--apply` gate** | Auto-applies only on `RATIFIED (N/N AGREE)` + no workspace drift | **Always** asks for explicit human confirmation first |
+| **`--apply` gate** | Auto-applies only on `RATIFIED (N/N AGREE)` + verified `Workspace: clean` | **Always** asks for explicit human confirmation first |
 | **Best for** | High-stakes architecture, hard bugs, critical specs, audits | Tight quota on one provider, medium-stakes choices, faster turnaround |
 
 ```text
@@ -73,15 +76,15 @@ Standard Mode (9–15 calls for N=3, max 5 rounds):
               ──► [Juror 1, Juror 2, Juror 3] (Round 2: anonymized A/B/C critique)
               ──► Coordinator synthesizes 1 canonical text + dissent summary
               ──► [Juror 1, Juror 2, Juror 3] (Rounds 3–5: verbatim AGREE / AMEND / BLOCK)
-              ──► N/N AGREE → RATIFIED  |  AMEND at R5 → Proposed Edits  |  Deadlock/BLOCK → HUNG JURY
+              ──► N/N AGREE → RATIFIED  |  Compatible AMEND at R5 (0 BLOCK) → Proposed Edits  |  Deadlock/BLOCK/Incompatible → HUNG JURY
 
 Lean Mode (--lean claude — 3 or 5 calls for N=3, max 3 rounds):
   Coordinator ──► [Juror 1, Juror 2]          (Round 1: blind identical)
               ──► Coordinator merges drafts + notes divergences
               ──► [Held-Back Juror]           (Round 2: 1 tool-free adversarial review)
               ──► AGREE → REVIEWED (1/N sign-off, 3 calls)
-              ──► BLOCK → ESCALATED — HUNG JURY (3 calls)
-              ──► AMEND → Fold verbatim → [Juror 1, Juror 2] (Round 3: 5 calls)
+              ──► BLOCK or unusable AMEND → ESCALATED — HUNG JURY (3 calls)
+              ──► Foldable AMEND → Fold verbatim → [Juror 1, Juror 2] (Round 3: 5 calls)
                           ──► All AGREE → REVISED  |  Any AMEND/BLOCK → ESCALATED — HUNG JURY
 ```
 
@@ -111,9 +114,10 @@ Lean Mode (--lean claude — 3 or 5 calls for N=3, max 3 rounds):
   CRUD endpoints, fixing obvious typos, or routine UI tweaks — a single frontier
   model is faster and cheaper.
 - **Strict confidentiality / NDA / secret-heavy code:** `jury` sends the shared
-  brief and context excerpts to **every external AI vendor on the panel**. Do
-  not use it on data restricted to a single approved vendor or local-only
-  environment.
+  brief, context excerpts, and any local files opened by Round 1–2 jurors to
+  **external AI vendors on the panel** (and prompt-only restrictions are not a
+  hard sandbox). Do not use it on data restricted to a single approved vendor or
+  local-only environment.
 - **Purely subjective taste or creative brainstorming:** Naming, copywriting
   style, or visual polish rarely benefit from adversarial ratification votes and
   tend to produce noisy style nitpicks.
@@ -218,6 +222,8 @@ provider, PRs to add or refine entries in
 ## Jury Report
 
 - **Status:** `RATIFIED (3/3 AGREE)`
+- **Execution:** `Not applied`
+- **Workspace:** `clean`
 - **Mode:** `Standard`
 - **Rounds / Calls:** `3 / 5 rounds, 9 calls (+ 0 retries)`
 - **Juror Roster:**

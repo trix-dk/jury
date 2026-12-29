@@ -17,14 +17,14 @@ from these three frontier families:
 |---|---|---|---|---|
 | **Google (Gemini)** | `antigravity`, `google`, `gemini` | `gemini-*` | Top flagship Gemini model (no default secondary tier) | Exclude `*orchestrator*` meta-models. |
 | **Anthropic (Claude)** | `claudeAgent`, `anthropic`, `claude` | `claude-*` | **Primary:** top `claude-opus-*` → **Fallback:** top `claude-sonnet-*` | Automatic Opus → Sonnet fallback on policy refusal, quota/rate-limit, or unavailability (see Section 3). |
-| **OpenAI (Codex / GPT)** | `codex`, `openai` | `gpt-*`, `o*`, `codex*` | Top flagship GPT/Codex model (no default secondary tier) | Prefer highest-capability flagship listed. |
+| **OpenAI (Codex / GPT)** | `codex`, `openai` | `gpt-*`, `o[0-9]*`, `codex*` | Top flagship GPT/Codex model (no default secondary tier) | Prefer highest-capability flagship listed; verify positive OpenAI family match on hubs. |
 
 ### Optional / Extensible Provider Families
 
 Users can explicitly include additional providers enabled in their orchestrator
 (for example, *"run jury with gemini, claude, codex, and grok"* or *"swap
 deepseek in for one seat"*), and contributors can add new entries via PR (see
-[CONTRIBUTING.md](../CONTRIBUTING.md)):
+[CONTRIBUTING.md](https://github.com/trix-dk/jury/blob/main/CONTRIBUTING.md)):
 
 | Family | Typical Provider IDs | Model Patterns | Primary / Fallback Rule | Notes |
 |---|---|---|---|---|
@@ -35,7 +35,8 @@ deepseek in for one seat"*), and contributors can add new entries via PR (see
 | **Meta (Llama / Local)** | `ollama`, `lmstudio`, `pi`, `opencode` | `llama*` | User-selected local/hosted flagship | Useful for privacy-sensitive or hybrid panels. |
 
 > **Want to add a provider or provider-specific fallback rule?** Open a PR
-> updating the table above—see [CONTRIBUTING.md](../CONTRIBUTING.md).
+> updating the table above—see
+> [CONTRIBUTING.md](https://github.com/trix-dk/jury/blob/main/CONTRIBUTING.md).
 
 ---
 
@@ -62,8 +63,9 @@ already called in this thread) and inspect `providers[]`:
      unique `providerInstanceId` **and** unique model family across all seats so
      two jurors never collapse onto the same provider or family.
 4. **Exclude meta-models:** Never select `auto` routers or orchestrator-specific
-   meta-models (e.g., `*orchestrator*`) for juror seats unless explicitly
-   requested by the user.
+   meta-models (e.g., `*orchestrator*`) for juror seats—their underlying family
+   cannot be guaranteed distinct. Always require positive model-family
+   identification before seating a juror.
 5. **Select top flagship & schema-driven options:**
    - Pick the highest-capability flagship model in each family (respecting any
      explicit user override).
@@ -104,6 +106,9 @@ as Anthropic's **Claude Opus → Claude Sonnet**):
    - Never reword or water down the prompt to evade a refusal; send the **exact
      same prompt** to the fallback model.
 4. **Fallback hygiene:**
+   - **Re-validate eligibility & distinctness:** Confirm the fallback model runs
+     on a runnable provider (`canRunChildTask === true`) whose
+     `providerInstanceId` does not collide with any other seated juror.
    - **Re-read the fallback model's declared `options[]` schema** before
      dispatching (do not assume primary and fallback share identical option
      keys/values).

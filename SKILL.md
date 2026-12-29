@@ -71,10 +71,12 @@ Parse modifiers from the user's request before starting (for `N` jurors, default
   `N/N AGREE`, excluding bounded retries/fallbacks). The only mode that produces
   `RATIFIED (N/N AGREE)` on identical canonical text.
 - **`--lean` or `--lean <provider>` (Lean mode):** Fast-path review capped at 3
-  rounds (`N` calls on Round 2 `AGREE`/`BLOCK`, or `2N - 1` calls on Round 2
-  `AMEND` — i.e., `3` or `5` calls for `N = 3`, excluding retries/fallbacks).
-  Holds back one juror (default: `claude`, or the most quota-constrained seat)
-  for a single tool-free adversarial review of the merged drafts.
+  rounds (`N` calls whenever Round 2 terminates—`AGREE`, `BLOCK`, or unusable
+  `AMEND`—or `2N - 1` calls when Round 3 runs, i.e., `3` or `5` calls for
+  `N = 3`, excluding retries/fallbacks). Holds back one juror from the panel
+  (user-specified panel member, else `claude` if seated, else the most
+  quota-constrained seat; reject a named seat not on the panel) for a single
+  tool-free adversarial review of the merged drafts.
 - **Provider / model / effort overrides (optional):** Honor explicit
   natural-language requests to include additional registered providers (e.g.,
   4-juror panels), substitute a specific provider family, or override model /
@@ -106,10 +108,10 @@ Registry, discovery rules, and provider-specific fallback hooks.
    Codex/GPT**; users may explicitly expand to `N > 3` or select other
    registered families). Exclude orchestrator/auto-router meta-models. Read each
    model's declared `options` schema dynamically (never guess option key names).
-3. **Missing-provider guard:** If fewer than the requested `N` (minimum `3` for
-   a standard jury) distinct provider instances / model families are available
-   (or cross-provider delegation is absent), **stop before Round 1**, list what
-   is enabled vs. missing, and ask the user how to proceed. Never silently
+3. **Missing-provider guard:** If fewer than the requested `N` (minimum `3`)
+   distinct provider instances / model families are available (or
+   cross-provider delegation is absent), **stop before Round 1**, list what is
+   enabled vs. missing, and ask the user how to proceed. Never silently
    duplicate a provider or model family.
 4. **Disclose roster & baseline:** Note the selected juror roster (family,
    provider, model, options) before launching Round 1. If operating inside a Git
@@ -132,14 +134,19 @@ just the isolated target snippet—to minimize pre-Round-1 blind spots):
 - **Brief:** Exact task (design, architecture, debugging, or review/audit),
   hard constraints, and non-goals.
 - **Frozen `{{CONTEXT}}`:** Key file paths/line ranges, inline diffs or
-  essential code excerpts, and acceptance criteria. Round 1 jurors may use
-  read-only tools to inspect local repo files beyond `{{CONTEXT}}`; if Round 1
-  uncovers newly cited local lines or files, append those verified excerpts to
-  `{{CONTEXT}}` **once** before Round 2, then keep it strictly frozen for all
-  subsequent rounds. Never include credentials, tokens, private keys, or other
-  secrets in delegate prompts. Redact sensitive data from the brief, evidence
-  bundle, and all subsequent forwarded outputs (remember: cross-provider
-  dispatch sends this bundle to every external vendor on the panel).
+  essential code excerpts, and acceptance criteria. Round 1 jurors (and Round 2
+  jurors verifying a disputed factual claim) may use read-only tools to inspect
+  local repo files beyond `{{CONTEXT}}` (never credential, key, or secret
+  files). Whenever Round 1 or Round 2 uncovers decision-relevant local lines,
+  the coordinator must **re-read those lines directly from disk and redact
+  secrets** before appending them to `{{CONTEXT}}`—once before Round 2 and at
+  most once more before Round 3—then keep `{{CONTEXT}}` strictly frozen across
+  Rounds 3–5 (and after Round 1 in Lean mode). Never include credentials,
+  tokens, private keys, or other secrets in delegate prompts. Redact sensitive
+  data from the brief, evidence bundle, and all subsequent forwarded outputs
+  (remember: cross-provider dispatch sends this bundle—and any local files a
+  juror opens—to the corresponding external AI vendor; prompt-only rules are not
+  a hard sandbox).
 - **Word budget:** Default `<= 700` words for Round 1 proposals (adjust only if
   the user requested an exhaustive spec).
 
@@ -181,17 +188,20 @@ parallel jurors in the same turn with `mode: "async"`.
    - Wait until all `N` jurors are terminal.
 
 2. **Round 2 — Anonymized Cross-Critique (`N` async delegates):**
-   - If Round 1 jurors cited verified local files/lines missing from the initial
-     bundle, append those excerpts to `{{CONTEXT}}` once and freeze it for all
-     remaining rounds.
+   - If Round 1 jurors cited decision-relevant local files/lines missing from
+     the initial bundle, re-read them from disk, redact secrets, and append them
+     to `{{CONTEXT}}` before dispatching Round 2.
    - Strip model names, self-referential phrasing, and identifying metadata from
      Round 1 outputs (normalizing top-level headings to reduce formatting
      fingerprints). Randomize them once into `<PROPOSAL_A>`, `<PROPOSAL_B>`,
      `<PROPOSAL_C>`, … and keep the mapping private until Step 5.
-   - Launch `N` fresh delegates in parallel with `{{BRIEF}}`, frozen
-     `{{CONTEXT}}`, and all anonymized proposals (no `"YOUR"` framing).
+   - Launch `N` fresh delegates in parallel with `{{BRIEF}}`, `{{CONTEXT}}`, and
+     all anonymized proposals (no `"YOUR"` framing).
    - Keep Round 2 tool-free unless a juror must read a specific local line to
-     verify a disputed factual claim.
+     verify a disputed factual claim. If Round 2 surfaces verified,
+     decision-relevant local lines, re-read and redact them from disk and append
+     them to `{{CONTEXT}}` once before Round 3, then freeze `{{CONTEXT}}`
+     strictly across Rounds 3–5.
 
 3. **Coordinator Synthesis (before each Ratification Round):**
    - Merge converged improvements (or prior-round amendments) into **one exact
@@ -209,18 +219,21 @@ parallel jurors in the same turn with `mode: "async"`.
    - **After each ratification round (`r` in `3..5`):**
      - `N/N AGREE` → **`RATIFIED (N/N AGREE)`** — finish immediately!
      - **Non-actionable disagreement:** If any `BLOCK` lacks a concrete,
-       reconcilable fix, or no actionable amendment exists without unanimity,
-       stop immediately → **`ESCALATED — HUNG JURY`**. This takes precedence
-       over advancing another round.
+       reconcilable fix, or if required `AMEND` edits / reconcilable `BLOCK`
+       fixes are neither mutually compatible nor reconcilable via one concrete
+       compromise disclosed in `Unresolved Dissent & Trade-offs`, stop
+       immediately → **`ESCALATED — HUNG JURY`**. This takes precedence over
+       advancing another round.
      - **Deadlock early-stop:** If the same fundamental `BLOCK` impasse repeats
        with no new compromise, **or if consecutive ratification rounds oscillate
        on contradictory `AMEND`s** (e.g., Round `r` demands reverting an edit
        folded from Round `r - 1`), stop early rather than burning remaining
        rounds → **`ESCALATED — HUNG JURY`**.
-     - **If `r < 5` and convergence is actionable** (`AMEND` votes with concrete
-       edits, or a `BLOCK` accompanied by a concrete, reconcilable fix that has
-       not already deadlocked in a prior round): fold the minimal changes into a
-       revised canonical text (updating `Unresolved Dissent & Trade-offs`) and
+     - **If `r < 5` and convergence is jointly actionable** (all concrete
+       `AMEND` edits and reconcilable `BLOCK` fixes are mutually compatible—or
+       reconciled via one explicit compromise disclosed in `Unresolved Dissent &
+       Trade-offs` to be tested by the next unanimous vote—and have not already
+       deadlocked): fold the minimal changes into a revised canonical text and
        proceed to Round `r + 1`.
      - **Hard cap reached (`r == 5`) without `N/N AGREE`:** Do **not** start
        Round 6.
@@ -236,14 +249,17 @@ parallel jurors in the same turn with `mode: "async"`.
 ### B. Lean Mode (`--lean [provider]` — `N` or `2N - 1` Calls + Bounded Retries, Max 3 Rounds)
 
 1. **Round 1 — Blind Parallel Proposals (`N - 1` async delegates):**
-   - Hold back 1 juror (user-specified or default `claude`).
+   - Hold back 1 juror from the resolved panel (user-specified panel member,
+     else `claude` if seated, else the most quota-constrained seat; reject a
+     named seat not on the panel).
    - Launch the other `N - 1` jurors in parallel with the identical Round 1
-     prompt (`{{BRIEF}}` + frozen `{{CONTEXT}}`).
+     prompt (`{{BRIEF}}` + `{{CONTEXT}}`).
 
 2. **Coordinator Pre-Merge + Round 2 — Adversarial Review (`1` delegate):**
-   - Merge the `N - 1` Round 1 proposals into one clean candidate draft and
-     include a short `Unresolved Dissent & Trade-offs` block noting any
-     divergence between drafts.
+   - Re-read, redact, and append any newly cited Round 1 local excerpts per
+     Step 2, then freeze `{{CONTEXT}}`. Merge the `N - 1` Round 1 proposals into
+     one clean candidate draft and include a short `Unresolved Dissent &
+     Trade-offs` block noting any divergence between drafts.
    - Launch the held-back juror as a fresh, **tool-free** adversarial reviewer
      with `{{BRIEF}}`, frozen `{{CONTEXT}}`, and the merged candidate.
    - **Branch on verdict:**
@@ -254,12 +270,13 @@ parallel jurors in the same turn with `mode: "async"`.
        and offer to re-run in Standard mode).
      - `VOTE: AMEND` → If all required amendments are concrete, mutually
        compatible, and ready to incorporate verbatim, fold them into the
-       canonical text and proceed to Round 3. Otherwise, stop → **`ESCALATED —
-       HUNG JURY`**.
+       canonical text and proceed to Round 3. Otherwise, stop immediately (`N`
+       calls) → **`ESCALATED — HUNG JURY`**.
 
 3. **Round 3 — Conditional Proposer Check (`N - 1` async delegates, hard cap):**
-   - Send `{{BRIEF}}`, frozen `{{CONTEXT}}`, the folded amendments list, and the
-     identical amended canonical text to the `N - 1` Round 1 proposers in
+   - Send `{{BRIEF}}`, frozen `{{CONTEXT}}`, the folded amendments list,
+     `Unresolved Dissent & Trade-offs` (remaining divergences or `None`), and
+     the identical amended canonical text to the `N - 1` Round 1 proposers in
      parallel for a short (`<= 150` words), **tool-free** `AGREE / AMEND /
      BLOCK` vote.
    - **Terminal Outcomes (`2N - 1` calls total):**
@@ -272,30 +289,37 @@ parallel jurors in the same turn with `mode: "async"`.
 
 ## Step 5: Verify Workspace & Present Final Report
 
-1. **Workspace integrity check (if in a Git repo):** Re-check the same Step 1
+1. **Workspace integrity check:** If in a Git repo, re-check the Step 1
    baseline snapshot (`HEAD` commit or unborn state, `git status --porcelain
    --untracked-files=all`, separate hashes of `git diff --binary` and `git diff
    --cached --binary`, and bounded content hashes / `(path, byte_size, mtime)`
-   metadata of non-ignored untracked files), and compare against Step 1. A
-   changed `HEAD` constitutes workspace drift even when status and diff
-   statistics remain identical. If unexpected changes occurred, **stop and
-   report them** (do not auto-revert, since the user may have edited files).
+   metadata of non-ignored untracked files) and classify workspace state as
+   `clean` or `drifted` (or `not checked` outside Git). A changed `HEAD`
+   constitutes drift even when status and diff statistics remain identical. Do
+   not auto-revert unexpected changes (the user may have edited files), and
+   **always** proceed to Step 2 so drift never suppresses a completed report.
 2. **Deliver the Final Report** using the template in
    [references/prompts.md](./references/prompts.md):
-   - Status banner (mode, exact honest status label, round count, call/retry
-     count, and unblinded juror roster including any registered fallback
-     switches).
-   - Verbatim Canonical Output (never altered with post-vote `Non-blocking`
-     notes; list non-blocking notes in a separate section).
+   - Status banner (mode, exact honest status label, workspace state
+     `clean | drifted | not checked`, round count, call/retry count, and
+     unblinded juror roster including any registered fallback switches).
+   - Verbatim Canonical Output (`None` if `INCOMPLETE` before synthesis; never
+     altered with post-vote `Non-blocking` notes—list non-blocking notes in a
+     separate section).
    - Cross-Review Audit Trail (key catches attributed per juror).
    - Escalation section when applicable (`NOT RATIFIED — EDITS PROPOSED` diff
      list, `ESCALATED — HUNG JURY` tie-break table with `NOT VOTED` for absent
-     jurors, or `INCOMPLETE` failure report).
+     jurors, or `INCOMPLETE` partial outputs and failed-seat details).
 3. **Execution Gate:**
    - **No `--apply`:** Stop and offer to apply the result.
-   - **Standard `--apply` + `RATIFIED (N/N AGREE)` + no drift from the Step 1
-     baseline:** Apply the ratified plan.
-   - **Lean `--apply`, or any `NOT RATIFIED` / `ESCALATED` / `INCOMPLETE`
-     outcome:** Do not modify files until the user explicitly approves the final
-     text or resolves the tie-break. If executed after human approval, report
-     the outcome as **`HUMAN-APPROVED`** (never `RATIFIED N/N`).
+   - **Standard `--apply` + `RATIFIED (N/N AGREE)` + `Workspace: clean`:**
+     Apply the ratified plan immediately.
+   - **Outside Git (`Workspace: not checked`), `Workspace: drifted`, Lean
+     `--apply`, or any `NOT RATIFIED` / `ESCALATED` / `INCOMPLETE` outcome:**
+     Do not modify files until the user explicitly approves the final text,
+     acknowledges drift/unverified workspace state, or resolves the tie-break.
+   - **Post-approval write check:** Immediately before writing files after
+     delayed human approval, re-check the Git baseline snapshot (if in a Git
+     repo) to guard against fresh drift, then record execution separately as
+     `Execution: HUMAN-APPROVED` while preserving the original jury verdict
+     (never relabeling as `RATIFIED N/N`).
