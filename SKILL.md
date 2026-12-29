@@ -36,9 +36,11 @@ output.
    competing Round 1 proposal.
 2. **Fresh hub-and-spoke delegates:** Jurors never message each other. Launch a
    fresh `delegate_task` (`mode: "async"`, `role: "review"`) for every juror in
-   every round so stale context and sycophancy do not carry over. Never poll
-   `task_status` or use `sleep`; wait passively for completions and advance
-   **only after every required juror in the round reaches a terminal state**.
+   every round so stale context and sycophancy do not carry over. Every prompt
+   enforces anti-recursion (no invoking skills or delegating) and untrusted-data
+   delimiters. Never poll `task_status` or use `sleep`; wait passively for
+   completions and advance **only after every required juror in the round
+   reaches a terminal state**.
 3. **Blind identical Round 1:** Every Round 1 juror receives the exact same
    prompt, brief, and frozen evidence bundle in parallel with zero visibility
    into other jurors' outputs.
@@ -113,27 +115,31 @@ Registry, discovery rules, and provider-specific fallback hooks.
    provider, model, options) before launching Round 1. If operating inside a Git
    repository, record a baseline snapshot: `HEAD` commit (or unborn state),
    `git status --porcelain --untracked-files=all`, separate hashes of `git diff
-   --binary` and `git diff --cached --binary`, and content hashes of all
-   non-ignored untracked files to detect unexpected mutations or workspace drift
-   later. A changed `HEAD` constitutes workspace drift even when status and diff
-   statistics remain identical.
+   --binary` and `git diff --cached --binary`, and content hashes of non-ignored
+   untracked files (bounded to keep preflight snappy—e.g., hash files `<= 1 MB`
+   up to `200` files; for larger or excess untracked files, record
+   `(path, byte_size, mtime)` and note the cap). A changed `HEAD` constitutes
+   workspace drift even when status and diff statistics remain identical.
 
 ---
 
 ## Step 2: Freeze the Shared Brief & Context Bundle
 
-Before Round 1, assemble ONE self-contained brief and ONE frozen `{{CONTEXT}}`
-evidence bundle to reuse verbatim across **all rounds** (prevents blind
-tool-free reviewers and avoids coordinator summary bias between rounds):
+Before Round 1, assemble ONE self-contained brief and ONE initial `{{CONTEXT}}`
+evidence bundle (include adjacent callers, interfaces, and relevant config—not
+just the isolated target snippet—to minimize pre-Round-1 blind spots):
 
 - **Brief:** Exact task (design, architecture, debugging, or review/audit),
   hard constraints, and non-goals.
 - **Frozen `{{CONTEXT}}`:** Key file paths/line ranges, inline diffs or
-  essential code excerpts, and acceptance criteria. Never include credentials,
-  tokens, private keys, or other secrets in delegate prompts. Redact sensitive
-  data from the brief, evidence bundle, and all subsequent forwarded outputs
-  (remember: cross-provider dispatch sends this bundle to every external vendor
-  on the panel).
+  essential code excerpts, and acceptance criteria. Round 1 jurors may use
+  read-only tools to inspect local repo files beyond `{{CONTEXT}}`; if Round 1
+  uncovers newly cited local lines or files, append those verified excerpts to
+  `{{CONTEXT}}` **once** before Round 2, then keep it strictly frozen for all
+  subsequent rounds. Never include credentials, tokens, private keys, or other
+  secrets in delegate prompts. Redact sensitive data from the brief, evidence
+  bundle, and all subsequent forwarded outputs (remember: cross-provider
+  dispatch sends this bundle to every external vendor on the panel).
 - **Word budget:** Default `<= 700` words for Round 1 proposals (adjust only if
   the user requested an exhaustive spec).
 
@@ -175,9 +181,13 @@ parallel jurors in the same turn with `mode: "async"`.
    - Wait until all `N` jurors are terminal.
 
 2. **Round 2 — Anonymized Cross-Critique (`N` async delegates):**
-   - Strip model names and self-identifying metadata from Round 1 outputs.
-     Randomize them once into `<PROPOSAL_A>`, `<PROPOSAL_B>`, `<PROPOSAL_C>`, …
-     and keep the mapping private until Step 5.
+   - If Round 1 jurors cited verified local files/lines missing from the initial
+     bundle, append those excerpts to `{{CONTEXT}}` once and freeze it for all
+     remaining rounds.
+   - Strip model names, self-referential phrasing, and identifying metadata from
+     Round 1 outputs (normalizing top-level headings to reduce formatting
+     fingerprints). Randomize them once into `<PROPOSAL_A>`, `<PROPOSAL_B>`,
+     `<PROPOSAL_C>`, … and keep the mapping private until Step 5.
    - Launch `N` fresh delegates in parallel with `{{BRIEF}}`, frozen
      `{{CONTEXT}}`, and all anonymized proposals (no `"YOUR"` framing).
    - Keep Round 2 tool-free unless a juror must read a specific local line to
@@ -203,8 +213,10 @@ parallel jurors in the same turn with `mode: "async"`.
        stop immediately → **`ESCALATED — HUNG JURY`**. This takes precedence
        over advancing another round.
      - **Deadlock early-stop:** If the same fundamental `BLOCK` impasse repeats
-       with no new compromise, stop early rather than burning remaining rounds
-       → **`ESCALATED — HUNG JURY`**.
+       with no new compromise, **or if consecutive ratification rounds oscillate
+       on contradictory `AMEND`s** (e.g., Round `r` demands reverting an edit
+       folded from Round `r - 1`), stop early rather than burning remaining
+       rounds → **`ESCALATED — HUNG JURY`**.
      - **If `r < 5` and convergence is actionable** (`AMEND` votes with concrete
        edits, or a `BLOCK` accompanied by a concrete, reconcilable fix that has
        not already deadlocked in a prior round): fold the minimal changes into a
@@ -260,12 +272,13 @@ parallel jurors in the same turn with `mode: "async"`.
 
 ## Step 5: Verify Workspace & Present Final Report
 
-1. **Workspace integrity check (if in a Git repo):** Re-check `HEAD` commit (or
-   unborn state), `git status --porcelain --untracked-files=all`, separate
-   hashes of `git diff --binary` and `git diff --cached --binary`, and content
-   hashes of all non-ignored untracked files, and compare against your Step 1
-   baseline. A changed `HEAD` constitutes workspace drift even when status and
-   diff statistics remain identical. If unexpected changes occurred, **stop and
+1. **Workspace integrity check (if in a Git repo):** Re-check the same Step 1
+   baseline snapshot (`HEAD` commit or unborn state, `git status --porcelain
+   --untracked-files=all`, separate hashes of `git diff --binary` and `git diff
+   --cached --binary`, and bounded content hashes / `(path, byte_size, mtime)`
+   metadata of non-ignored untracked files), and compare against Step 1. A
+   changed `HEAD` constitutes workspace drift even when status and diff
+   statistics remain identical. If unexpected changes occurred, **stop and
    report them** (do not auto-revert, since the user may have edited files).
 2. **Deliver the Final Report** using the template in
    [references/prompts.md](./references/prompts.md):
